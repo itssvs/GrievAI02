@@ -1,0 +1,84 @@
+// Prisma Schema for GrievAI - Citizen Grievance Intelligence & Warning System
+// This schema models the complete lifecycle of citizen grievances from ingestion
+// through NLP classification, systemic issue detection, and policy recommendation
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Core entity: Individual citizen grievance
+// Stores raw complaint data with NLP-derived classifications
+model Grievance {
+  id                String   @id @default(cuid())
+  complaint_text    String   @db.Text
+  issue_category    String   // welfare, pension, utilities, health, education
+  severity          String   // low, medium, high, critical
+  vulnerability_level String // none, low, medium, high (elderly, disabled, widows)
+  district          String
+  ward              String?
+  days_pending      Int      // Urgency indicator
+  source_portal     String   // Portal from which grievance originated
+  created_at        DateTime @default(now())
+  updated_at        DateTime @updatedAt
+
+  // Indexes for analytics queries
+  @@index([issue_category, district]) // Group by issue + location
+  @@index([days_pending]) // Urgency filtering
+  @@index([vulnerability_level]) // Priority vulnerable groups
+  @@index([created_at]) // Time-series analysis
+}
+
+// Aggregated entity: Systemic Issue detection
+// Created when multiple grievances indicate a pattern requiring administrative intervention
+model SystemicIssue {
+  id                String   @id @default(cuid())
+  issue_category    String   // Type of systemic issue
+  district          String   // Geographic scope
+  total_complaints  Int      // Number of citizens affected
+  priority_score    Float    // Impact-weighted score for ranking
+  recurrence_count  Int      @default(1) // How many times this has been detected
+  status            String   @default("ACTIVE") // ACTIVE, RESOLVED, MONITORING
+  first_detected    DateTime @default(now())
+  last_updated      DateTime @updatedAt
+
+  // One-to-many: A systemic issue can have multiple recommendations
+  recommendations   Recommendation[]
+
+  // Indexes for dashboard queries
+  @@index([priority_score(sort: Desc)]) // High-priority issues first
+  @@index([status, district]) // Filter by resolution status
+  @@index([issue_category]) // Group by type
+  @@unique([issue_category, district, status]) // Prevent duplicate active issues
+}
+
+// Policy recommendation engine output
+// Links administrative actions to detected systemic issues
+model Recommendation {
+  id                   String        @id @default(cuid())
+  systemic_issue_id    String
+  recommendation_text  String        @db.Text // e.g., "Conduct enrollment camp in District X"
+  confidence_score     Float         // 0-1: confidence in recommendation relevance
+  department           String?       // Responsible department
+  estimated_impact     String?       // Expected outcome
+  created_at           DateTime      @default(now())
+
+  // Relation back to systemic issue
+  systemic_issue       SystemicIssue @relation(fields: [systemic_issue_id], references: [id], onDelete: Cascade)
+
+  @@index([systemic_issue_id])
+  @@index([confidence_score(sort: Desc)])
+}
+
+// Design Choices:
+// 1. CUID for IDs: Collision-resistant, sortable, secure
+// 2. Indexes: Optimized for dashboard queries (filtering, sorting, grouping)
+// 3. Text fields: PostgreSQL @db.Text for complaint_text and recommendations
+// 4. Timestamps: Automatic tracking with @default(now()) and @updatedAt
+// 5. Unique constraint: Prevents duplicate systemic issues per district/category
+// 6. Cascade delete: Removing a systemic issue removes its recommendations
+// 7. Enums as strings: Flexible for future categories without schema changes
